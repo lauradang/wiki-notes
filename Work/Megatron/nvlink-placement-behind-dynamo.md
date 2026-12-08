@@ -122,6 +122,7 @@ if dynamo_enabled(config["generation"]):
 The NVLink span answers "which GPUs talk constantly and predictably?" Behind Dynamo the router scatters KV handoffs across the fleet, so the replica isn't that group — one engine's TP ranks are.
 
 ## Related
+- `Work/Megatron/engine-width-behind-dynamo.md` — what engine width is and why it is lcm(dense, expert)
 - `Work/Megatron/disaggregated-inference.md` — prefill/decode engines and the KV handoff
 - `Work/Megatron/nrl-mlm-dynamo-integration.md` — how NeMo-RL hosts Megatron-LM's Dynamo adapter
 - `Work/LLM/megatron-pd-behind-dynamo.md` — the P/D stack this fix lives in

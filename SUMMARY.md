@@ -333,6 +333,7 @@
   - Megatron
     * [Context Parallelism](Work/Megatron/context-parallelism.md)
     * [CUDA Graphs](Work/Megatron/cuda-graphs.md)
+    * [Engine Width Behind Dynamo](Work/Megatron/engine-width-behind-dynamo.md)
     * [Disaggregated Inference](Work/Megatron/disaggregated-inference.md)
     * [NRL-MLM Dynamo Integration](Work/Megatron/nrl-mlm-dynamo-integration.md)
     * [NVLink Placement Behind Dynamo](Work/Megatron/nvlink-placement-behind-dynamo.md)
