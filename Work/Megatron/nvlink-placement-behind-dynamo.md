@@ -4,6 +4,13 @@
 
 > Context: jthomson04's review comment on NVIDIA-NeMo/RL#4801 (`MegatronGeneration.nvlink_domain_span`), fixed in 65b2e6bac.
 
+## The whole picture
+
+![TRT-LLM vs Dynamo routing, what needs NVLink, and the nvlink_domain_span fix](images/nvlink-router-placement.png)
+
+- ① the router picks a prefill engine, ② then a decode engine, ③ prefill sends the KV cache to decode once.
+- TRT-LLM keeps ③ inside a replica; Dynamo's router sends it anywhere, so only one engine is worth keeping on NVLink.
+
 ## What runs where
 
 ```
@@ -108,7 +115,7 @@ if dynamo_enabled(config["generation"]):
 
 - `replica_width` still exists — it only fixes the P:D ratio when laying out the fleet; it is not an NVLink unit.
 - `replica_width_from`'s "replica stays in one NVLink domain" rule is TRT-LLM-only (TRT-LLM still uses it).
-- Wrinkle: `engine_width` is TP × PP. Plain Megatron leaves PP out of its span (pipeline traffic is light), so a stricter rule would use TP and the expert grid only.
+- Wrinkle: `engine_width` was TP × PP × CP. On branch `laurad/pd-engine-width-ep-on-5097` it becomes `lcm(TP×PP×CP, ETP×EP×PP)`, so the expert grid now counts (e.g. TP2/EP3 → a 6-GPU engine, whose EP all-to-all spans its attention copies). PP is still included; plain Megatron leaves it out of its span because pipeline traffic is light.
 
 ## TL;DR
 
