@@ -6,6 +6,7 @@
   * [Floating Point Precision](GPU_Concepts/floating-point-precision.md)
   * [fpval — Struct-Based FP Representation](GPU_Concepts/fpval.md)
   * [GPU Instructions And Hardware Modeling](GPU_Concepts/GPU_Instructions_and_Hardware_Modeling.md)
+  * [GPU Memory Sharing Across Nodes](GPU_Concepts/gpu-memory-sharing-across-nodes.md)
   * [SIMD](GPU_Concepts/simd.md)
   * [Subpartitions And DP Organization](GPU_Concepts/Datapaths_and_DP_Organization.md)
   * [Tensors](GPU_Concepts/tensors.md)
