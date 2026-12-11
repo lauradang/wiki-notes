@@ -1,0 +1,155 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root{--background:#ffffff;--foreground:#111418;--muted:#6b7280;--muted-foreground:#6b7280;--card:#f7f7f8;--secondary:#eef0f3;--border:#d6d9de;--code-background:#f1f3f5;--chart-1:#2563eb;--chart-2:#7c3aed;--chart-3:#d97706;--radius:8px;--font-sans:system-ui,-apple-system,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--background:#0b0d10;--foreground:#e6e8eb;--muted:#9aa1ab;--muted-foreground:#9aa1ab;--card:#15181c;--secondary:#1f242a;--border:#2c323a;--code-background:#1a1e23;--chart-1:#3b82f6;--chart-2:#a78bfa;--chart-3:#f59e0b}}
+html,body{background:var(--background);color:var(--foreground);margin:0;padding:16px;font-family:var(--font-sans)}
+</style>
+<style>
+  .wrap { font-family: var(--font-sans); color: var(--foreground); display: grid; gap: 14px; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted-foreground, var(--muted)); }
+  button { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--secondary); color: var(--secondary-foreground, var(--foreground)); cursor: pointer; }
+  .panel { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; background: var(--card); display: grid; gap: 10px; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .title { font-weight: 600; font-size: 15px; }
+  .count { font-family: var(--font-mono); font-size: 12.5px; }
+  .count b { font-size: 16px; }
+  .row { display: grid; grid-template-columns: 58px 1fr; align-items: center; gap: 8px; }
+  .rowlabel { font-size: 12px; color: var(--muted-foreground, var(--muted)); text-align: right; }
+  .line { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .group { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; position: relative; padding-top: 16px; }
+  .glabel { position: absolute; top: 0; left: 0; font-size: 11px; font-family: var(--font-mono); color: var(--muted-foreground, var(--muted)); }
+  .slot { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; border-radius: 3px; position: relative; }
+  .slot.req { outline: 2px dashed var(--chart-1); outline-offset: 1px; }
+  .slabel { position: absolute; bottom: -14px; left: 0; right: 0; text-align: center; font-size: 9.5px; font-family: var(--font-mono); color: var(--muted-foreground, var(--muted)); }
+  .band { height: 24px; border: 1px solid var(--border); background: var(--background); font-family: var(--font-mono); font-size: 9.5px; display: flex; align-items: center; justify-content: center; color: var(--muted-foreground, var(--muted)); transition: background .2s; }
+  .band.done { background: color-mix(in srgb, var(--chart-1) 30%, transparent); color: var(--foreground); }
+  .band.active { background: var(--chart-1); color: var(--background); font-weight: 700; }
+  .lines { display: grid; gap: 18px; padding-bottom: 8px; }
+  .reqs { display: flex; flex-wrap: wrap; gap: 6px; min-height: 58px; align-content: flex-start; }
+  .req { border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font-family: var(--font-mono); font-size: 10.5px; display: grid; gap: 2px; background: var(--background); }
+  .req .rh { color: var(--muted-foreground, var(--muted)); }
+  .req.setup { border-color: var(--chart-3); box-shadow: 0 0 0 2px color-mix(in srgb, var(--chart-3) 40%, transparent); }
+  .req.setup .rh { color: var(--chart-3); font-weight: 700; }
+  .desc { padding: 0 4px; border-radius: 3px; }
+  .desc.active { background: var(--chart-1); color: var(--background); font-weight: 700; }
+  .desc.done { background: color-mix(in srgb, var(--chart-1) 30%, transparent); }
+  .status { font-family: var(--font-mono); font-size: 12px; min-height: 18px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted-foreground, var(--muted)); }
+  .sw { display: inline-block; width: 14px; height: 12px; border-radius: 2px; vertical-align: -2px; margin-right: 4px; border: 1px solid var(--border); }
+  .sub { font-size: 12px; color: var(--muted-foreground, var(--muted)); }
+</style></head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <button id="play">Pause</button><button id="step">Step</button><button id="reset">Restart</button>
+    <span>One tick = one unit of work: <b>set up a NIXL request</b> or <b>copy one descriptor</b>.</span>
+  </div>
+  <div class="legend">
+    <span><span class="sw" style="outline:2px dashed var(--chart-1)"></span>request's slot</span>
+    <span><span class="sw" style="background:var(--chart-3)"></span>setting up a request</span>
+    <span><span class="sw" style="background:var(--chart-1)"></span>copying now</span>
+    <span><span class="sw" style="background:color-mix(in srgb, var(--chart-1) 30%, transparent)"></span>already copied</span>
+  </div>
+  <div id="old"></div>
+  <div id="new"></div>
+</div>
+<script>
+const LAYERS = ["L0","L1","L2"], SLOTS = 4, BANDS = ["x","B","C"];
+const SRC_SLOT = 1, DST_SLOT = 2;
+
+// Each piece = (layer, first band, number of bands)
+const oldPieces = [], newPieces = [];
+LAYERS.forEach((_,l)=>{ BANDS.forEach((_,b)=>oldPieces.push({l, b, n:1})); newPieces.push({l, b:0, n:3}); });
+// Old: one request per piece. New: one request holding all pieces.
+const oldReqs = oldPieces.map(p => [p]);
+const newReqs = [newPieces];
+
+function work(reqs){ // timeline of ticks
+  const t = [];
+  reqs.forEach((r,ri)=>{ t.push({kind:"setup", ri}); r.forEach((p,di)=>t.push({kind:"copy", ri, di, p})); });
+  return t;
+}
+const oldT = work(oldReqs), newT = work(newReqs);
+
+function lineHTML(id, label, reqSlot){
+  let h = `<div class="row"><div class="rowlabel">${label}</div><div class="line">`;
+  LAYERS.forEach((L,l)=>{
+    h += `<div class="group"><span class="glabel">${L}</span>`;
+    for (let s=0;s<SLOTS;s++){
+      h += `<div class="slot${s===reqSlot?" req":""}">`;
+      BANDS.forEach((B,b)=>{ h += `<div class="band" id="${id}-${l}-${s}-${b}">${s===reqSlot?B:""}</div>`; });
+      h += `<span class="slabel">s${s}</span></div>`;
+    }
+    h += `</div>`;
+  });
+  return h + `</div></div>`;
+}
+function pieceLabel(p){ return `${LAYERS[p.l]}.${p.n===1 ? BANDS[p.b] : BANDS.slice(p.b,p.b+p.n).join("+")}`; }
+
+function panel(key, title, sub){
+  return `<div class="panel">
+    <div class="head"><span class="title">${title}</span><span class="count" id="${key}-count"></span></div>
+    <div class="sub">${sub}</div>
+    <div class="lines">${lineHTML(key+"-src","prefill",SRC_SLOT)}${lineHTML(key+"-dst","decode",DST_SLOT)}</div>
+    <div class="status" id="${key}-status"></div>
+    <div class="reqs" id="${key}-reqs"></div>
+  </div>`;
+}
+document.getElementById("old").innerHTML = panel("old",
+  "OLD: one NIXL request per (layer, band)",
+  "for transfer in plan_ssm_reshard(...):  → _begin_transfer(...)  → 1 request, 1 descriptor");
+document.getElementById("new").innerHTML = panel("new",
+  "NEW: bands merged per layer, one request per source GPU",
+  "coalesced_ssm_plan(...) → _begin_ssm_transfer(all pieces) → 1 request, 3 descriptors");
+
+function render(key, reqs, T, t){
+  document.querySelectorAll(`[id^="${key}-src-"],[id^="${key}-dst-"]`).forEach(e=>e.classList.remove("active","done"));
+  const n = Math.min(t, T.length);
+  const doneDesc = new Set(); let cur = null;
+  for (let k=0;k<n;k++){
+    const w = T[k], isCur = (k===n-1 && t<=T.length);
+    if (isCur) cur = w;
+    if (w.kind === "copy"){
+      doneDesc.add(`${w.ri}-${w.di}`);
+      for (let j=0;j<w.p.n;j++){
+        [document.getElementById(`${key}-src-${w.p.l}-${SRC_SLOT}-${w.p.b+j}`),
+         document.getElementById(`${key}-dst-${w.p.l}-${DST_SLOT}-${w.p.b+j}`)]
+         .forEach(e=>e.classList.add(isCur?"active":"done"));
+      }
+    }
+  }
+  // request cards (only those started)
+  const started = n ? Math.max(...T.slice(0,n).map(w=>w.ri)) : -1;
+  let h = "";
+  for (let ri=0; ri<=started; ri++){
+    const setup = cur && cur.kind==="setup" && cur.ri===ri;
+    h += `<div class="req${setup?" setup":""}"><span class="rh">request #${ri+1}${setup?" — initialize_xfer":""}</span>`;
+    reqs[ri].forEach((p,di)=>{
+      const act = cur && cur.kind==="copy" && cur.ri===ri && cur.di===di;
+      const dn = doneDesc.has(`${ri}-${di}`);
+      h += `<span class="desc${act?" active":dn?" done":""}">desc: ${pieceLabel(p)}</span>`;
+    });
+    h += `</div>`;
+  }
+  document.getElementById(`${key}-reqs`).innerHTML = h;
+  const copies = T.slice(0,n).filter(w=>w.kind==="copy").length;
+  const setups = T.slice(0,n).filter(w=>w.kind==="setup").length;
+  const totalC = T.filter(w=>w.kind==="copy").length, totalS = reqs.length;
+  document.getElementById(`${key}-count`).innerHTML =
+    `ticks <b>${n}</b>/${T.length} · requests ${setups}/${totalS} · copies ${copies}/${totalC}` + (t>=T.length && n===T.length ? " ✓" : "");
+  document.getElementById(`${key}-status`).textContent = !cur ? (n===T.length && n ? "done — decode slot s2 now holds the state" : "")
+    : cur.kind==="setup" ? `setting up request #${cur.ri+1} (get_xfer_descs + initialize_xfer + post)`
+    : `copying ${pieceLabel(cur.p)}: prefill slot s${SRC_SLOT} → decode slot s${DST_SLOT}`;
+}
+
+const MAX = Math.max(oldT.length, newT.length);
+let t = 0, playing = true;
+function draw(){ render("old", oldReqs, oldT, t); render("new", newReqs, newT, t); }
+function tick(){ t = t >= MAX + 2 ? 0 : t + 1; draw(); }
+setInterval(()=>{ if (playing) tick(); }, 800);
+document.getElementById("play").onclick = e => { playing = !playing; e.target.textContent = playing ? "Pause" : "Play"; };
+document.getElementById("step").onclick = () => { playing = false; document.getElementById("play").textContent = "Play"; tick(); };
+document.getElementById("reset").onclick = () => { t = 0; draw(); };
+draw();
+</script>
+</body></html>

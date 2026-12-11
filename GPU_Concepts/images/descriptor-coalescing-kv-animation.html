@@ -1,0 +1,142 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root{--background:#ffffff;--foreground:#111418;--muted:#6b7280;--muted-foreground:#6b7280;--card:#f7f7f8;--secondary:#eef0f3;--border:#d6d9de;--code-background:#f1f3f5;--chart-1:#2563eb;--chart-2:#7c3aed;--chart-3:#d97706;--radius:8px;--font-sans:system-ui,-apple-system,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--background:#0b0d10;--foreground:#e6e8eb;--muted:#9aa1ab;--muted-foreground:#9aa1ab;--card:#15181c;--secondary:#1f242a;--border:#2c323a;--code-background:#1a1e23;--chart-1:#3b82f6;--chart-2:#a78bfa;--chart-3:#f59e0b}}
+html,body{background:var(--background);color:var(--foreground);margin:0;padding:16px;font-family:var(--font-sans)}
+</style>
+<style>
+  .wrap { font-family: var(--font-sans); color: var(--foreground); display: grid; gap: 14px; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted-foreground, var(--muted)); }
+  button { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--secondary); color: var(--secondary-foreground, var(--foreground)); cursor: pointer; }
+  .panel { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; background: var(--card); display: grid; gap: 10px; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .title { font-weight: 600; font-size: 15px; }
+  .count { font-family: var(--font-mono); font-size: 13px; }
+  .count b { font-size: 18px; }
+  .row { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 8px; }
+  .rowlabel { font-size: 12px; color: var(--muted-foreground, var(--muted)); text-align: right; }
+  .line { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .group { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; position: relative; padding-top: 16px; }
+  .glabel { position: absolute; top: 0; left: 0; font-size: 11px; font-family: var(--font-mono); color: var(--muted-foreground, var(--muted)); }
+  .cell { height: 26px; border-radius: 3px; border: 1px solid var(--border); font-family: var(--font-mono); font-size: 10px; display: flex; align-items: center; justify-content: center; color: var(--muted-foreground, var(--muted)); background: var(--background); transition: background .2s, color .2s; }
+  .cell.req { border: 2px dashed var(--chart-1); }
+  .cell.done { background: color-mix(in srgb, var(--chart-1) 30%, transparent); color: var(--foreground); }
+  .cell.active { background: var(--chart-1); color: var(--background); font-weight: 700; }
+  .cell.active.join-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .code { font-family: var(--font-mono); font-size: 12px; background: var(--code-background, var(--secondary)); border-radius: var(--radius); padding: 10px 12px; white-space: pre; overflow-x: auto; line-height: 1.55; }
+  .code .hl { background: color-mix(in srgb, var(--chart-2) 35%, transparent); border-radius: 3px; }
+  .code .v { color: var(--chart-2); font-weight: 700; }
+  .log { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; min-height: 135px; }
+  .log div { opacity: .55; }
+  .log div.cur { opacity: 1; font-weight: 700; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted-foreground, var(--muted)); }
+  .sw { display: inline-block; width: 14px; height: 12px; border-radius: 2px; vertical-align: -2px; margin-right: 4px; border: 1px solid var(--border); }
+</style></head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <button id="play">Pause</button><button id="step">Step</button><button id="reset">Restart</button>
+    <span>One tick = one NIXL descriptor (one copy). Both panels share the clock.</span>
+  </div>
+  <div class="legend">
+    <span><span class="sw" style="border:2px dashed var(--chart-1)"></span>request's blocks</span>
+    <span><span class="sw" style="background:var(--chart-1)"></span>copying now</span>
+    <span><span class="sw" style="background:color-mix(in srgb, var(--chart-1) 30%, transparent)"></span>already copied</span>
+  </div>
+  <div id="old"></div>
+  <div id="new"></div>
+</div>
+<script>
+const GROUPS = ["K0","K1","V0","V1"], B = 4, BPS = 2, OS = 8, MY = 1000;
+const SRC = [1,2], DST = [0,1];
+function runsOf(s, d){ const r=[]; s.forEach((x,k)=>{ const y=d[k]; const l=r[r.length-1];
+  if (l && x===l[0]+l[2] && y===l[1]+l[2]) l[2]++; else r.push([x,y,1]); }); return r; }
+
+// Build the sequence of copies for each loop.
+const oldSteps = [];
+SRC.forEach((s,k)=>{ for (let i=0;i<4;i++) oldSteps.push({s, d:DST[k], i, c:1}); });
+const RUNS = runsOf(SRC, DST);
+const newSteps = [];
+RUNS.forEach(([s,d,c])=>{ for (let i=0;i<4;i++) newSteps.push({s, d, i, c}); });
+
+function lineHTML(id, label, reqBlocks){
+  let h = `<div class="row"><div class="rowlabel">${label}</div><div class="line">`;
+  GROUPS.forEach((g,gi)=>{
+    h += `<div class="group"><span class="glabel">${g}</span>`;
+    for (let b=0;b<B;b++){
+      const req = reqBlocks.includes(b) ? " req" : "";
+      h += `<div class="cell${req}" id="${id}-${gi}-${b}">b${b}</div>`;
+    }
+    h += `</div>`;
+  });
+  return h + `</div></div>`;
+}
+
+function panel(key, title){
+  return `<div class="panel">
+    <div class="head"><span class="title">${title}</span><span class="count" id="${key}-count"></span></div>
+    ${lineHTML(key+"-src","prefill", SRC)}
+    ${lineHTML(key+"-dst","decode", DST)}
+    <div class="code" id="${key}-code"></div>
+    <div class="log" id="${key}-log"></div>
+  </div>`;
+}
+document.getElementById("old").innerHTML = panel("old", "OLD loop: one copy per (block, group)");
+document.getElementById("new").innerHTML = panel("new", "NEW loop: one copy per (run of touching blocks, group)");
+
+function v(x){ return `<span class="v">${x}</span>`; }
+function codeOld(st){
+  const a = st ? st : null;
+  const L = [
+    `for src_b, dst_b in zip([1, 2], [0, 1]):`+(a?`      # src_b=${v(a.s)} dst_b=${v(a.d)}`:""),
+    `    for i in range(n_outer):`+(a?`                  # i=${v(a.i)} → group ${v(GROUPS[a.i])}`:""),
+    `        src = peer_base + i*peer_os + src_b*peer_bps`+(a?`   # 0 + ${a.i}*8 + ${a.s}*2 = ${v(a.i*OS+a.s*BPS)}`:""),
+    `        length = peer_bps`+(a?`                          # ${v(BPS)}`:""),
+  ];
+  return L.map((l,k)=> a && k>=1 ? `<span class="hl">${l}</span>` : l).join("\n");
+}
+function codeNew(st){
+  const a = st ? st : null;
+  const L = [
+    `runs = _contiguous_block_runs([1, 2], [0, 1])  # → ${JSON.stringify(RUNS).replace(/\[/g,"(").replace(/\]/g,")").replace(/^\(/,"[").replace(/\)$/,"]")}`,
+    `for src_b, dst_b, count in runs:`+(a?`              # src_b=${v(a.s)} dst_b=${v(a.d)} count=${v(a.c)}`:""),
+    `    for i in range(n_outer):`+(a?`                  # i=${v(a.i)} → group ${v(GROUPS[a.i])}`:""),
+    `        src = peer_base + i*peer_os + src_b*peer_bps`+(a?`   # 0 + ${a.i}*8 + ${a.s}*2 = ${v(a.i*OS+a.s*BPS)}`:""),
+    `        length = count * peer_bps`+(a?`                  # ${a.c}*2 = ${v(a.c*BPS)}`:""),
+  ];
+  return L.map((l,k)=> a && k>=2 ? `<span class="hl">${l}</span>` : l).join("\n");
+}
+
+function render(key, steps, t, codeFn){
+  // clear
+  document.querySelectorAll(`[id^="${key}-src-"],[id^="${key}-dst-"]`).forEach(e=>e.classList.remove("active","done","join-r"));
+  const n = Math.min(t, steps.length);
+  const log = [];
+  for (let k=0;k<n;k++){
+    const st = steps[k], cur = (k===n-1 && t<=steps.length);
+    for (let j=0;j<st.c;j++){
+      const se = document.getElementById(`${key}-src-${st.i}-${st.s+j}`);
+      const de = document.getElementById(`${key}-dst-${st.i}-${st.d+j}`);
+      [se,de].forEach(e=>{ e.classList.add(cur?"active":"done"); if (cur && j<st.c-1) e.classList.add("join-r"); });
+    }
+    const lab = st.c===1 ? `${GROUPS[st.i]}.b${st.s}` : `${GROUPS[st.i]}.b${st.s}-b${st.s+st.c-1}`;
+    log.push(`<div class="${cur?"cur":""}">#${k+1}  copy prefill[${st.i*OS+st.s*BPS}:+${st.c*BPS}]  (${lab})  →  decode[${MY+st.i*OS+st.d*BPS}:+${st.c*BPS}]</div>`);
+  }
+  const finished = t > steps.length || (t===steps.length);
+  document.getElementById(`${key}-log`).innerHTML = log.join("");
+  document.getElementById(`${key}-code`).innerHTML = codeFn(t>=1 && t<=steps.length ? steps[t-1] : null);
+  document.getElementById(`${key}-count`).innerHTML =
+    `copies: <b>${n}</b> / ${steps.length}` + (finished && t>steps.length ? "  ✓ done" : "");
+}
+
+const MAX = Math.max(oldSteps.length, newSteps.length);
+let t = 0, playing = true;
+function draw(){ render("old", oldSteps, t, codeOld); render("new", newSteps, t, codeNew); }
+function tick(){ t = t >= MAX + 2 ? 0 : t + 1; draw(); }
+let timer = setInterval(()=>{ if (playing) tick(); }, 1100);
+document.getElementById("play").onclick = e => { playing = !playing; e.target.textContent = playing ? "Pause" : "Play"; };
+document.getElementById("step").onclick = () => { playing = false; document.getElementById("play").textContent = "Play"; tick(); };
+document.getElementById("reset").onclick = () => { t = 0; draw(); };
+draw();
+</script>
+</body></html>
