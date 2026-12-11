@@ -12,19 +12,19 @@ Moving data from one GPU's memory into another GPU on a **different node** — e
 | UCX name | `rc_mlx5` | `cuda_ipc` |
 
 ```mermaid
-flowchart TB
+flowchart LR
   subgraph N0["Node 0"]
-    G0["GPU 0<br/>prefill, holds KV cache"]
-    NIC0["NIC (InfiniBand)"]
-    G0 --- NIC0
+    P["GPU 0<br/>prefill, KV cache"]
+    NIC0["NIC"]
   end
   subgraph N1["Node 1"]
-    G1["GPU 0<br/>decode"]
+    D["GPU 0<br/>decode"]
     NIC1["NIC"]
-    G1 --- NIC1
   end
-  NIC0 <-- "① network: ~50-90 GB/s" --> NIC1
-  G0 <-- "② NVLink switch: ~750 GB/s" --> G1
+  P --> NIC0
+  NIC0 -- "① network · 50–90 GB/s" --> NIC1
+  NIC1 --> D
+  P == "② NVLink switch · ~750 GB/s" ==> D
 ```
 
 - **UCX** is a software library, not hardware — it decides which road to take.
@@ -32,9 +32,9 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-  NIXL["NIXL: READ X bytes from peer GPU"] --> UCX{"UCX: can I open<br/>peer memory directly?"}
-  UCX -- "yes" --> NV["cuda_ipc: NVLink"]
-  UCX -- "no" --> IB["rc_mlx5: NIC"]
+  NIXL["NIXL: read X bytes<br/>from that GPU"] --> UCX(["UCX: can I open<br/>its memory?"])
+  UCX -- yes --> NV["cuda_ipc · NVLink"]
+  UCX -- no --> NIC["rc_mlx5 · NIC"]
 ```
 
 ## Memory handles
@@ -43,51 +43,22 @@ flowchart LR
 - A **handle** is a small blob of bytes that names a physical chunk of GPU memory.
 - **Opening** a handle = the driver adds a new row to *my* address table pointing at *their* physical memory. Now both processes have a pointer (at different addresses) to the same bytes, and my GPU can read it directly.
 
-Before opening — same number, different memory:
-
 ```mermaid
 flowchart LR
-  subgraph PA["Prefill process"]
-    pa1["0x7f3a00000000"]
+  subgraph PP["Prefill process"]
+    a["0x7f3a…"]
   end
-  subgraph PB["Decode process"]
-    pb1["0x7f3a00000000"]
+  subgraph DP["Decode process"]
+    b["0x7f3a…"]
+    c["0x7e10… (new row)"]
   end
-  subgraph HW["Physical GPU memory"]
-    kv["Chunk X on prefill GPU:<br/>KV cache bytes"]
-    other["Chunk Y on decode GPU:<br/>unrelated"]
+  subgraph MEM["Physical GPU memory"]
+    X["chunk X · prefill GPU<br/>KV cache bytes"]
+    Y["chunk Y · decode GPU"]
   end
-  pa1 --> kv
-  pb1 --> other
-```
-
-After opening — decode has a new row pointing at chunk X:
-
-```mermaid
-flowchart LR
-  subgraph PA["Prefill process"]
-    pa1["0x7f3a00000000"]
-  end
-  subgraph PB["Decode process"]
-    pb2["0x7e1000000000 (new row)"]
-  end
-  subgraph HW["Physical GPU memory"]
-    kv["Chunk X on prefill GPU:<br/>KV cache bytes"]
-  end
-  pa1 --> kv
-  pb2 -- "over NVLink" --> kv
-```
-
-```mermaid
-sequenceDiagram
-  participant P as Prefill process (node 0)
-  participant D as Decode process (node 1)
-  participant Drv as Driver / IMEX (node 1)
-  P->>P: allocate buffer, ask CUDA for a handle
-  P->>D: send handle bytes
-  D->>Drv: open this handle
-  Drv-->>D: your own pointer to the same physical memory
-  D->>P: GPU copy reads directly
+  a --> X
+  b --> Y
+  c -. "after opening the handle<br/>(read over NVLink)" .-> X
 ```
 
 - A mapping is a door, not a lock — nothing stops both sides writing. Who touches which bytes when is decided in software (prefill finishes → tells decode which blocks → decode pulls → only then prefill reuses them).
@@ -106,13 +77,9 @@ sequenceDiagram
 - Gotcha: with `cudaMalloc` memory, UCX can't open the handle cross-node, so it **silently falls back to the NIC** even though NVLink is there.
 
 ```mermaid
-flowchart TB
-  subgraph L["cudaMalloc memory"]
-    A1["legacy IPC handle"] --> A2["decode on other node: open fails"] --> A3["UCX falls back to NIC"]
-  end
-  subgraph F["VMM memory with FABRIC"]
-    B1["FABRIC handle"] --> B2["decode opens it via IMEX"] --> B3["UCX reads over NVLink"]
-  end
+flowchart LR
+  CM["cudaMalloc"] --> LH["legacy IPC handle"] -- "other node can't open" --> SLOW["NIC"]
+  VMM["VMM + FABRIC flag"] --> FH["FABRIC handle"] -- "IMEX translates" --> FAST["NVLink"]
 ```
 
 ## cudaMalloc vs. VMM
@@ -137,21 +104,19 @@ cuMemMap(addr, size, 0, handle, 0);         // 3. map them
 - `torch.cuda.MemPool(allocator)` builds a pool backed by something else, e.g. VMM.
 - `torch.cuda.use_mem_pool(pool)` is a context manager: any `torch.empty(...)` on the GPU inside the `with` block takes memory from that pool instead of `cudaMalloc`.
 
-```mermaid
-flowchart TB
-  T["torch.empty(..., device='cuda')"] --> P{"which pool is active?"}
-  P -- "default" --> CA["PyTorch caching allocator"]
-  P -- "inside use_mem_pool(pool)" --> VP["MemPool backed by VMM"]
-  CA --> CM["cudaMalloc"] --> H1["legacy IPC handle"]
-  VP --> VM["cuMemCreate (FABRIC) + reserve + map"] --> H2["FABRIC handle"]
-```
-
 ```python
 ctx = nullcontext()                          # default: cudaMalloc
 if pool is not None:
     ctx = torch.cuda.use_mem_pool(pool)      # whatever pool you pass
 with ctx:
     kv_cache = torch.zeros(...)              # allocation code unchanged — only the source differs
+```
+
+```mermaid
+flowchart LR
+  T["torch.empty(...)"] --> Q(["inside<br/>use_mem_pool(pool)?"])
+  Q -- no --> DEF["default pool<br/>cudaMalloc"]
+  Q -- yes --> POOL["your pool<br/>e.g. VMM"]
 ```
 
 ## Descriptors
@@ -191,13 +156,6 @@ V1.b1  V1.b2   → 8 copies           V1.b1–b2   → 4 copies
 Animations (open in a browser):
 - [Old vs new descriptor loop over the KV cache](images/descriptor-coalescing-kv-animation.html)
 - [Many one-descriptor requests vs one request with merged descriptors](images/descriptor-coalescing-requests-animation.html) — Mamba state example; each request also pays a setup cost
-
-```mermaid
-flowchart LR
-  A["build src_tuples / dst_tuples"] --> B["submit to NIXL"]
-  B --> C["UCX: one GPU copy per descriptor"]
-  C --> D["destination holds the bytes"]
-```
 
 ## Related
 - `GPU_Concepts/cuda-basics.md` — CUDA memory and the driver API these calls come from
